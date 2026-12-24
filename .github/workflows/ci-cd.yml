@@ -1,0 +1,66 @@
+name: CI/CD StudyBlocks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Temurin) with Maven cache
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: pom.xml
+
+      - name: Build and run tests
+        run: mvn -B -ntp clean verify
+
+      - name: Smoke-run the packaged JAR
+        run: |
+          java -jar target/study-blocks.jar 55 25 5 | tee smoke.out
+          grep -qx "blocks=2 remaining=0" smoke.out
+
+      - name: Upload executable JAR artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: study-blocks
+          path: target/study-blocks.jar
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download JAR artifact from build job
+        uses: actions/download-artifact@v4
+        with:
+          name: study-blocks
+          path: dist
+
+      - name: Create Release with the JAR attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "StudyBlocks $GITHUB_REF_NAME" \
+            --verify-tag \
+            --notes "Автоматическая сборка StudyBlocks из workflow CI/CD. Артефакт study-blocks.jar собран job build (push $GITHUB_SHA, run $GITHUB_RUN_ID)." \
+            dist/study-blocks.jar
