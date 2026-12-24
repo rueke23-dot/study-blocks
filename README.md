@@ -34,6 +34,34 @@ mvn -B -ntp clean verify            # компиляция, тесты, сбор
 java -jar target/study-blocks.jar 55 25 5
 ```
 
+## Docker
+
+Для локальной сборки нужен Docker с BuildKit. Устанавливать Maven и Java на хост не нужно.
+
+```bash
+docker build -t study-blocks:local .
+docker run --rm study-blocks:local
+# blocks=2 remaining=0
+```
+
+В [Dockerfile](Dockerfile) этап `build` запускает `mvn clean verify` на JDK 17.
+Этап `runtime` получает только JAR и запускает его на JRE 17 от UID 10001.
+Без аргументов используются значения `55 25 5`. Программа печатает результат и завершается.
+
+### Скачать из GitHub Container Registry
+
+После успешной публикации для текущего коммита `main` выполните в клоне проекта:
+
+```bash
+IMAGE="ghcr.io/rueke23-dot/study-blocks:sha-$(git rev-parse HEAD)"
+docker pull "$IMAGE"
+docker run --rm "$IMAGE" 54 25 5
+# blocks=1 remaining=29
+```
+
+Без клона скопируйте полный тег `sha-…` из [списка версий GHCR](https://github.com/users/rueke23-dot/packages/container/study-blocks/versions)
+вместо `sha-$(git rev-parse HEAD)`. Docker выбирает `linux/amd64` или `linux/arm64` автоматически.
+
 ## CI/CD (GitHub Actions)
 
 Workflow: [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml).
@@ -50,6 +78,12 @@ Workflow: [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml).
 5. `actions/upload-artifact@v4` — **артефакт `study-blocks`** (`target/study-blocks.jar`,
    хранение 14 дней, сборка падает, если файла нет). Скачивается со страницы
    запуска Actions (раздел Artifacts).
+
+**Job `docker`** — только после успешного `build` при push в `main`.
+Buildx собирает обе платформы. `docker/login-action` входит в GHCR с временным
+`GITHUB_TOKEN`; право `packages: write` есть только у этой джобы.
+`docker/build-push-action` за один шаг присваивает тег `sha-<полный SHA коммита>`
+и отправляет образ в GHCR. Далее runner скачивает образ и проверяет вывод CLI.
 
 **Job `release`** — только при пуше тега `v*` (например `v1.0.0`):
 `actions/download-artifact@v4` берёт JAR из job `build` (тот же бинарник, что и в
