@@ -54,18 +54,8 @@ Workflow: [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml).
 **Job `release`** — только при пуше тега `v*` (например `v1.0.0`):
 `actions/download-artifact@v4` берёт JAR из job `build` (тот же бинарник, что и в
 артефакте), затем `gh release create` публикует GitHub Release с приложенным JAR.
-Обычные пуши и pull request'ы релиз не создают.
-
-## Как опубликовать репозиторий
-
-```bash
-git init && git add -A && git commit -m "StudyBlocks: проект + CI/CD"
-git branch -M main
-# создайте пустой публичный репозиторий на GitHub, затем:
-git remote add origin https://github.com/<логин>/study-blocks.git
-git push -u origin main
-git tag v1.0.0 && git push origin v1.0.0   # проверит job release
-```
+Обычные пуши и pull request'ы релиз не создают. Актуальный релиз:
+[v1.0.0](https://github.com/rueke23-dot/study-blocks/releases/tag/v1.0.0).
 
 ## Тесты
 
