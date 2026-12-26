@@ -7,6 +7,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 
 final class PlanApi {
+    // health: 200 {"status":"ok"}; plan: /api/plan/{available}/{duration}/{pause}
     private static final String PATH = "/api/plan/";
 
     static void start() throws IOException {
