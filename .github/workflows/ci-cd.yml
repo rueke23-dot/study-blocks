@@ -108,7 +108,11 @@ jobs:
           python-version: '3.12'
       - run: |
           pip install 'ansible-core>=2.19,<2.20'
-          ansible-galaxy collection install community.docker:4.8.1
+          for i in 1 2 3 4 5; do
+            if ansible-galaxy collection install community.docker:4.8.1; then break; fi
+            if test "$i" = 5; then exit 1; fi
+            sleep 15
+          done
       - name: Deploy and repeat on remote Linux
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
