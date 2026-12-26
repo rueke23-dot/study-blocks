@@ -1,97 +1,62 @@
-# StudyBlocks
+# StudyBlocks • итоговый проект ОТКРПО
 
-Консольная утилита на Java 17: считает, сколько полных учебных блоков помещается
-в доступное время, и сколько минут остаётся. Перерыв ставится только **между**
-блоками, после последнего блока перерыва нет.
+Java 17, без БД и внешних сервисов. HTTP API и CLI используют один расчёт: между двумя занятиями нужен перерыв, после последнего — нет. При 55 минутах помещаются два занятия по 25 минут и перерыв в 5 минут; при 54 — только одно занятие, остаётся 29 минут.
 
-Пример:
-
-```bash
-$ java -jar target/study-blocks.jar 55 25 5
-blocks=2 remaining=0
-```
-
-## Аргументы
-
-| Аргумент | Смысл | Ограничения |
-|---|---|---|
-| `<доступно_мин>` | всего свободных минут | целое, ≥ 0 |
-| `<блок_мин>` | длительность одного занятия | целое, ≥ 1 |
-| `<перерыв_мин>` | перерыв между занятиями | целое, ≥ 0 |
-
-Некорректный ввод: сообщение в stderr и код возврата 2.
-
-## Формула
-
-Максимальное n ≥ 0, при котором `n·duration + max(0, n−1)·pause ≤ available`.
-Расчёт закрытой формой в long: `n = (available + pause) / (duration + pause)`,
-арифметика не переполняется на границах int.
-
-## Сборка и запуск
-
-```bash
-mvn -B -ntp clean verify            # компиляция, тесты, сборка JAR
-java -jar target/study-blocks.jar 55 25 5
-```
-
-## Docker
-
-Для локальной сборки нужен Docker с BuildKit. Устанавливать Maven и Java на хост не нужно.
+## Локальный запуск
 
 ```bash
 docker build -t study-blocks:local .
-docker run --rm study-blocks:local
-# blocks=2 remaining=0
+bash tests/e2e.sh study-blocks:local
+docker run --rm study-blocks:local 55 25 5
+docker run --rm -p 127.0.0.1:8080:8080 study-blocks:local
 ```
 
-В [Dockerfile](Dockerfile) этап `build` запускает `mvn clean verify` на JDK 17.
-Этап `runtime` получает только JAR и запускает его на JRE 17 от UID 10001.
-Без аргументов используются значения `55 25 5`. Программа печатает результат и завершается.
+Последняя команда запускает HTTP-сервер. В другом терминале:
 
-### Скачать из GitHub Container Registry
+```bash
+curl -fsS http://127.0.0.1:8080/api/plan/54/25/5
+# {"blocks":1,"remaining":29}
+```
 
-После успешной публикации для текущего коммита `main` выполните в клоне проекта:
+`GET /api/plan/{доступно}/{занятие}/{перерыв}` принимает целые минуты от 0 до 2147483647. Занятие должно длиться минимум минуту. Неверный ввод → 400, метод кроме GET → 405. Для E2E нужны Bash, curl ≥ 7.71 и Python 3. Для отдельного запуска unit-тестов: `mvn -B -ntp clean verify` с JDK 17.
+
+## GitHub Actions
+
+[Workflow](.github/workflows/ci-cd.yml) обрабатывает push в `final-project`, pull request и ручной запуск. Для публикации разрешены только push и ручной запуск с этой ветки. В `main` сохраняется прежний workflow, пока не принято отдельное решение о слиянии.
+
+1. `security` проверяет Java-код (Semgrep p/java), историю Git (Gitleaks с сокрытием совпадений) и граф Maven, включая транзитивные зависимости (Trivy, HIGH/CRITICAL). Отчёты — логи отдельных шагов. Параллельно `unit` запускает JUnit 5 и сохраняет XML в артефакт `junit`.
+2. `image` ждёт успеха обеих задач. [Dockerfile](Dockerfile) собирает JAR в Maven и копирует его в JRE 17, UID 10001. [E2E](tests/e2e.sh) проверяет JSON и HTTP-статусы на пяти входах, лог — артефакт `e2e`. Сбой блокирует публикацию. Доступ к GHCR — временный `GITHUB_TOKEN` с `packages: write` только в этой задаче.
+3. После E2E тот же локальный образ без пересборки отправляется в GHCR. Тег — `sha-<полный SHA коммита>`, digest берётся из ответа push. Собирается одна архитектура, соответствующая серверу.
+4. `deploy` получает ссылку по digest, не по изменяемому тегу. [Плейбук](deploy/site.yml) через SSH поддерживает один контейнер `study-blocks-api` и проверяет HTTP с самого сервера. [Скрипт](deploy/run.sh) выполняет два прохода; ошибка SSH, несовпадение JSON или изменения при повторе завершают job с ошибкой. В лог выводятся только сводки и результат проверки. Одновременные деплои ограничены concurrency.
+
+## Перед первым push
+
+Нужна отдельная Linux-машина с Docker Engine, `/usr/bin/python3` (3.8+), Python-библиотекой `requests`, доступом к публичному GHCR, свободным `127.0.0.1:8080` и SSH на порту 22 с GitHub-hosted runner. Используйте выделенную учётную запись с правом работать с Docker. Доступ к Docker даёт широкие права на хост. Приватный ключ оставьте вне репозитория. Не публикуйте порт API в интернет.
+
+В GitHub → Settings → Environments создайте `production`, разрешите деплой только из `final-project`. В **Environment secrets** добавьте:
+
+| Имя | Содержимое |
+|---|---|
+| `DEPLOY_HOST` | DNS-имя или IP, без схемы и порта |
+| `DEPLOY_USER` | SSH-пользователь с доступом к Docker |
+| `DEPLOY_KEY` | Полный многострочный приватный ключ для неинтерактивного деплоя; соответствующий публичный ключ уже разрешён на сервере |
+| `DEPLOY_KNOWN_HOSTS` | Проверенная строка known_hosts именно для DEPLOY_HOST. Сверьте отпечаток через доверенную консоль провайдера |
+
+В Settings → Secrets and variables → Actions → **Variables** задайте переменные репозитория (не секреты):
+
+- `TARGET_ARCH=arm64` для aarch64; для x86_64 можно оставить пустой.
+- `DEPLOY_ENABLED=true` после подготовки сервера. Без неё deploy будет **skipped** — такой запуск не подтверждает сдачу.
+
+Не сохраняйте значения секретов в inventory, артефактах или отчётах. Для GHCR нужен публичный пакет `rueke23-dot/study-blocks` с правом записи для этого репозитория. Ручной запуск доступен, когда workflow с workflow_dispatch есть в основной ветке; выбрать `final-project`.
+
+## Проверка опубликованной версии
+
+На машине той же архитектуры в клоне на опубликованном коммите:
 
 ```bash
 IMAGE="ghcr.io/rueke23-dot/study-blocks:sha-$(git rev-parse HEAD)"
 docker pull "$IMAGE"
-docker run --rm "$IMAGE" 54 25 5
-# blocks=1 remaining=29
+docker run --rm -p 127.0.0.1:8080:8080 "$IMAGE"
 ```
 
-Без клона скопируйте полный тег `sha-…` из [списка версий GHCR](https://github.com/users/rueke23-dot/packages/container/study-blocks/versions)
-вместо `sha-$(git rev-parse HEAD)`. Docker выбирает `linux/amd64` или `linux/arm64` автоматически.
-
-## CI/CD (GitHub Actions)
-
-Workflow: [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml).
-
-Триггеры: `push` (ветки и теги), `pull_request`, `workflow_dispatch` (ручной запуск).
-
-**Job `build`** (ubuntu-latest):
-1. `actions/checkout@v4` — клон репозитория;
-2. `actions/setup-java@v4` — Temurin JDK 17 + **кэш Maven** (`cache: maven`,
-   ключ — содержимое `pom.xml`): при повторных запусках зависимости не
-   скачиваются заново;
-3. `mvn -B -ntp clean verify` — сборка и прогон JUnit 5;
-4. smoke-проверка: запуск собранного JAR с аргументами `55 25 5` и сверка вывода;
-5. `actions/upload-artifact@v4` — **артефакт `study-blocks`** (`target/study-blocks.jar`,
-   хранение 14 дней, сборка падает, если файла нет). Скачивается со страницы
-   запуска Actions (раздел Artifacts).
-
-**Job `docker`** — только после успешного `build` при push в `main`.
-Buildx собирает обе платформы. `docker/login-action` входит в GHCR с временным
-`GITHUB_TOKEN`; право `packages: write` есть только у этой джобы.
-`docker/build-push-action` за один шаг присваивает тег `sha-<полный SHA коммита>`
-и отправляет образ в GHCR. Далее runner скачивает образ и проверяет вывод CLI.
-
-**Job `release`** — только при пуше тега `v*` (например `v1.0.0`):
-`actions/download-artifact@v4` берёт JAR из job `build` (тот же бинарник, что и в
-артефакте), затем `gh release create` публикует GitHub Release с приложенным JAR.
-Обычные пуши и pull request'ы релиз не создают. Актуальный релиз:
-[v1.0.0](https://github.com/rueke23-dot/study-blocks/releases/tag/v1.0.0).
-
-## Тесты
-
-JUnit 5 (параметризованные), покрывают границы нуля и остатка, перерыв = 0,
-переполнение (`Integer.MAX_VALUE`) и валидацию аргументов.
+На сервере после деплоя выполните тот же curl из раздела локального запуска. Для отчёта сохраните ссылку на run с четырьмя успешными jobs, тег и digest из Summary, результаты security и тестов, обе сводки Ansible с `failed=0`, `changed=0` во второй и результат HTTP 200. Не используйте результаты ДЗ №2 вместо этого запуска.

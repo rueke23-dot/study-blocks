@@ -5,7 +5,11 @@ public final class Main {
     private Main() {
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws java.io.IOException {
+        if (args.length == 1 && args[0].equals("serve")) {
+            PlanApi.start();
+            return;
+        }
         if (args.length != 3) {
             usage();
             System.exit(2);

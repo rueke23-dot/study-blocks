@@ -1,101 +1,119 @@
-name: CI/CD StudyBlocks
-
+name: StudyBlocks delivery
 on:
   push:
+    branches: [final-project]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  IMAGE: ghcr.io/rueke23-dot/study-blocks
+
 jobs:
-  build:
-    name: Build and test
+  security:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: SAST | Semgrep
+        run: docker run --rm -v "$PWD:/src:ro" semgrep/semgrep semgrep scan --metrics=off --error --config p/java src/main
+      - name: Secret detection | Gitleaks
+        if: '!cancelled()'
+        run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.2 git --redact --log-opts=--all /repo
+      - name: SCA | Maven dependency graph
+        if: '!cancelled()'
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          format: table
+        env:
+          TRIVY_INCLUDE_DEV_DEPS: 'true'
 
-      - name: Set up JDK 17 (Temurin) with Maven cache
-        uses: actions/setup-java@v4
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
           cache: maven
-          cache-dependency-path: pom.xml
-
-      - name: Build and run tests
-        run: mvn -B -ntp clean verify
-
-      - name: Smoke-run the packaged JAR
-        run: |
-          java -jar target/study-blocks.jar 55 25 5 | tee smoke.out
-          grep -qx "blocks=2 remaining=0" smoke.out
-
-      - name: Upload executable JAR artifact
-        uses: actions/upload-artifact@v4
+      - run: mvn -B -ntp clean verify
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: study-blocks
-          path: target/study-blocks.jar
+          name: junit
+          path: target/surefire-reports/TEST-*.xml
           if-no-files-found: error
-          retention-days: 14
 
-  docker:
-    name: Publish and verify Docker image
-    needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+  image:
+    needs: [security, unit]
+    runs-on: ${{ vars.TARGET_ARCH == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     permissions:
       contents: read
       packages: write
-    env:
-      IMAGE: ghcr.io/${{ github.repository }}:sha-${{ github.sha }}
+    outputs:
+      reference: ${{ steps.publish.outputs.reference }}
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+        with:
+          persist-credentials: false
+      - run: docker build -t "$IMAGE:sha-$GITHUB_SHA" .
+      - name: E2E on candidate
+        shell: bash
+        run: bash tests/e2e.sh "$IMAGE:sha-$GITHUB_SHA" 2>&1 | tee e2e.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e
+          path: e2e.log
       - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/final-project'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-
-      - name: Build and push to GHCR
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ env.IMAGE }}
-          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-
-      - name: Pull image and check CLI arguments
+      - name: Publish tested image and record digest
+        id: publish
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/final-project'
         run: |
-          docker pull "$IMAGE"
-          result=$(docker run --rm "$IMAGE" 54 25 5)
-          echo "$result"
-          test "$result" = 'blocks=1 remaining=29'
+          tag="$IMAGE:sha-$GITHUB_SHA"
+          docker push "$tag" > push.log
+          digest=$(awk '/digest: sha256:/ {print $3}' push.log)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "reference=$IMAGE@$digest" >> "$GITHUB_OUTPUT"
+          echo "$tag → $digest" >> "$GITHUB_STEP_SUMMARY"
 
-  release:
-    name: Publish GitHub Release
-    needs: build
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    permissions:
-      contents: write
+  deploy:
+    needs: image
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/final-project' && vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
+    environment: production
+    concurrency: study-blocks-production
+    timeout-minutes: 12
     steps:
-      - name: Download JAR artifact from build job
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          name: study-blocks
-          path: dist
-
-      - name: Create Release with the JAR attached
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install 'ansible-core>=2.19,<2.20'
+          ansible-galaxy collection install community.docker:4.8.1
+      - name: Deploy and repeat on remote Linux
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" \
-            --title "StudyBlocks $GITHUB_REF_NAME" \
-            --verify-tag \
-            --notes "Автоматическая сборка StudyBlocks из workflow CI/CD. Артефакт study-blocks.jar собран job build (push $GITHUB_SHA, run $GITHUB_RUN_ID)." \
-            dist/study-blocks.jar
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_IMAGE: ${{ needs.image.outputs.reference }}
+        run: bash deploy/run.sh

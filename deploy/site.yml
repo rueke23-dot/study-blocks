@@ -1,0 +1,31 @@
+- name: Run the published StudyBlocks API
+  hosts: production
+  gather_facts: false
+  tasks:
+    - name: Keep one instance of the tested image
+      community.docker.docker_container:
+        name: study-blocks-api
+        image: "{{ lookup('env', 'DEPLOY_IMAGE') }}"
+        pull: missing
+        state: started
+        restart_policy: unless-stopped
+        published_ports:
+          - '127.0.0.1:8080:8080'
+      register: deployment
+      no_log: true
+
+    - name: Reject changes on the second pass
+      ansible.builtin.assert:
+        that: not deployment.changed
+      when: verify_repeat | default(false) | bool
+
+    - name: Check plan calculation over HTTP on the target
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/api/plan/54/25/5
+        use_proxy: false
+        timeout: 3
+      register: response
+      until: response.status == 200 and response.json == {'blocks':1,'remaining':29}
+      retries: 12
+      delay: 2
+      no_log: true

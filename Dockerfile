@@ -9,4 +9,5 @@ WORKDIR /app
 COPY --from=build /build/target/study-blocks.jar ./study-blocks.jar
 USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/study-blocks.jar"]
-CMD ["55", "25", "5"]
+EXPOSE 8080
+CMD ["serve"]
