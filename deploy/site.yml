@@ -1,17 +1,15 @@
 - name: Run the published StudyBlocks API
   hosts: production
   gather_facts: false
+  vars:
+    container_name: study-blocks-api
   tasks:
-    - name: Keep one instance of the tested image
-      community.docker.docker_container:
-        name: study-blocks-api
-        image: "{{ lookup('env', 'DEPLOY_IMAGE') }}"
-        pull: missing
-        state: started
-        restart_policy: unless-stopped
-        published_ports:
-          - '127.0.0.1:8080:8080'
+    - name: Ensure the container runs the published image digest
+      ansible.builtin.script: "{{ playbook_dir }}/ensure.sh"
+      environment:
+        DEPLOY_IMAGE: "{{ lookup('env', 'DEPLOY_IMAGE') }}"
       register: deployment
+      changed_when: (deployment.stdout | trim) == 'changed'
       no_log: true
 
     - name: Reject changes on the second pass
@@ -29,3 +27,7 @@
       retries: 12
       delay: 2
       no_log: true
+
+    - name: Confirm remote result
+      ansible.builtin.debug:
+        msg: "HTTP {{ response.status }}: {{ response.json }}"
