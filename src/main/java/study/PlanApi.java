@@ -12,7 +12,18 @@ final class PlanApi {
     static void start() throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(8080), 0);
         server.createContext(PATH, PlanApi::handle);
+        server.createContext("/api/health", PlanApi::health);
         server.start();
+    }
+
+    private static void health(HttpExchange request) throws IOException {
+        try (request) {
+            if (!request.getRequestMethod().equals("GET")) {
+                reply(request, 405, "{\"error\":\"GET required\"}");
+                return;
+            }
+            reply(request, 200, "{\"status\":\"ok\"}");
+        }
     }
 
     private static void handle(HttpExchange request) throws IOException {
