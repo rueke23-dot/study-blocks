@@ -21,7 +21,7 @@ apply() {
     return 1
   fi
   grep -E '^production +: +ok=[1-9]' "$dir/log"
-  echo "Ensure ($tag): $(grep -A1 'TASK \[Ensure the container' "$dir/log" | tail -1)"
+  echo "Ensure ($tag): $(grep -oE 'ensure rc=[0-9]+ [a-z-]+' "$dir/log" | tail -1)"
   echo 'Remote HTTP 200: blocks=1 remaining=29'
 }
 apply first

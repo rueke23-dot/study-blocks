@@ -7,7 +7,12 @@
       environment:
         DEPLOY_IMAGE: "{{ lookup('env', 'DEPLOY_IMAGE') }}"
       register: deployment
-      changed_when: (deployment.stdout | trim) == 'changed'
+      changed_when: deployment.rc == 10
+      failed_when: deployment.rc not in [0, 10]
+
+    - name: Report how the ensure step went
+      ansible.builtin.debug:
+        msg: "ensure rc={{ deployment.rc }} {{ 'recreated' if deployment.rc == 10 else 'already-in-target-state' }}"
 
     - name: Reject changes on the second pass
       ansible.builtin.assert:
