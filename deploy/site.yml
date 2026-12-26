@@ -1,8 +1,6 @@
 - name: Run the published StudyBlocks API
   hosts: production
   gather_facts: false
-  vars:
-    container_name: study-blocks-api
   tasks:
     - name: Ensure the container runs the published image digest
       ansible.builtin.script: "{{ playbook_dir }}/ensure.sh"
@@ -10,7 +8,6 @@
         DEPLOY_IMAGE: "{{ lookup('env', 'DEPLOY_IMAGE') }}"
       register: deployment
       changed_when: (deployment.stdout | trim) == 'changed'
-      no_log: true
 
     - name: Reject changes on the second pass
       ansible.builtin.assert:
@@ -26,7 +23,6 @@
       until: response.status == 200 and response.json == {'blocks':1,'remaining':29}
       retries: 12
       delay: 2
-      no_log: true
 
     - name: Confirm remote result
       ansible.builtin.debug:
